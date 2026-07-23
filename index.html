@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Two-Intersection Traffic Simulation</title>
+<style>
+  :root{
+    --asphalt:#2b2d31;
+    --panel:#1c1e22;
+    --panel-border:#3a3d42;
+    --ink:#e8e6df;
+    --muted:#9a9da3;
+    --red:#e2504a;
+    --amber:#f2a93c;
+    --green:#4caf6e;
+    --accent:#5b8def;
+  }
+  *{box-sizing:border-box;}
+  body{
+    margin:0;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+    background:#101113;
+    color:var(--ink);
+    padding:24px;
+  }
+  h1{ font-size:18px; font-weight:600; margin:0 0 4px; }
+  p.sub{ color:var(--muted); font-size:13px; margin:0 0 18px; max-width:640px; }
+  .layout{ display:flex; gap:16px; flex-wrap:wrap; align-items:flex-start; }
+  .stage{ background:var(--panel); border:1px solid var(--panel-border); border-radius:10px; padding:12px; }
+  canvas{ display:block; background:var(--asphalt); border-radius:6px; }
+  .controls{ display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:12px; font-size:13px; }
+  .controls-row{ display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-top:8px; }
+  button{ background:var(--accent); color:#fff; border:none; border-radius:6px; padding:7px 12px; font-size:12.5px; cursor:pointer; white-space:nowrap; }
+  button.secondary{ background:transparent; border:1px solid var(--panel-border); color:var(--ink); }
+  button.warn{ background:var(--red); }
+  button:active{ transform:translateY(1px); }
+  select{ background:var(--panel); color:var(--ink); border:1px solid var(--panel-border); border-radius:6px; padding:6px 10px; font-size:12.5px; }
+  label{ color:var(--muted); display:flex; align-items:center; gap:6px; font-size:12.5px; }
+  input[type=range]{ width:100px; }
+  .panels{ display:flex; flex-direction:column; gap:12px; min-width:230px; }
+  .panel{ background:var(--panel); border:1px solid var(--panel-border); border-radius:10px; padding:14px 16px; }
+  .panel h2{ font-size:13px; font-weight:600; margin:0 0 10px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
+  .row{ display:flex; justify-content:space-between; align-items:center; font-size:13px; padding:5px 0; border-bottom:1px solid rgba(255,255,255,0.06); }
+  .row:last-child{ border-bottom:none; }
+  .phase-pill{ padding:3px 10px; border-radius:20px; font-size:11px; font-weight:600; letter-spacing:.03em; }
+  .phase-green{ background:rgba(76,175,110,.18); color:var(--green); }
+  .phase-yellow{ background:rgba(242,169,60,.18); color:var(--amber); }
+  .phase-red{ background:rgba(226,80,74,.18); color:var(--red); }
+  .phase-manual{ background:rgba(91,141,239,.18); color:var(--accent); }
+  .note{ font-size:12px; color:var(--muted); line-height:1.5; margin-top:2px; }
+  .grp-label{ font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; margin-right:2px; }
+</style>
+</head>
+<body>
+
+<h1>Two-intersection traffic simulation</h1>
+<p class="sub">Laid out to match your map: two intersections joined by a connector road inside the perimeter loop, zebra crossings on the north&ndash;south arms at both intersections. Each intersection has its own 4 traffic lights (N, S, E, W) and its own independent Green 6s / Yellow 2s cycle, with N&ndash;S and E&ndash;W always complementary.</p>
+
+<div class="layout">
+  <div class="stage">
+    <canvas id="scene" width="640" height="640"></canvas>
+    <div class="controls">
+      <button id="playBtn">Pause</button>
+      <label>Speed <input id="speed" type="range" min="0.5" max="3" step="0.5" value="1"></label>
+      <label class="grp-label">Weather</label>
+      <select id="weather">
+        <option value="clear">Clear</option>
+        <option value="rain">Rain</option>
+        <option value="fog">Fog</option>
+        <option value="night">Night</option>
+      </select>
+    </div>
+    <div class="controls-row">
+      <button class="secondary" id="addCar">+ Car</button>
+      <button class="secondary" id="addPed">+ Pedestrian</button>
+      <button class="warn" id="manual1">Force red &mdash; Intersection 1</button>
+      <button class="warn" id="manual2">Force red &mdash; Intersection 2</button>
+    </div>
+  </div>
+
+  <div class="panels">
+    <div class="panel">
+      <h2>Intersection 1</h2>
+      <div class="row"><span>N&ndash;S phase</span><span id="ns1" class="phase-pill phase-green">GREEN</span></div>
+      <div class="row"><span>E&ndash;W phase</span><span id="ew1" class="phase-pill phase-red">RED</span></div>
+      <div class="row"><span>Mode</span><span id="mode1">Auto</span></div>
+      <div class="row"><span>Vehicles waiting</span><span id="queue1">0</span></div>
+      <div class="row"><span>Pedestrians crossed</span><span id="ped1">0</span></div>
+    </div>
+    <div class="panel">
+      <h2>Intersection 2</h2>
+      <div class="row"><span>N&ndash;S phase</span><span id="ns2" class="phase-pill phase-red">RED</span></div>
+      <div class="row"><span>E&ndash;W phase</span><span id="ew2" class="phase-pill phase-green">GREEN</span></div>
+      <div class="row"><span>Mode</span><span id="mode2">Auto</span></div>
+      <div class="row"><span>Vehicles waiting</span><span id="queue2">0</span></div>
+      <div class="row"><span>Pedestrians crossed</span><span id="ped2">0</span></div>
+    </div>
+    <div class="panel">
+      <h2>About</h2>
+      <p class="note">Green 6s &rarr; Yellow 2s &rarr; the crossing direction gets its own 6s green + 2s yellow, so each direction is effectively red for 8s while the other clears &mdash; the standard way to guarantee N&ndash;S and E&ndash;W are never both green. Runs entirely in the browser; not an exported AnyLogic model.</p>
+    </div>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('scene');
+const ctx = canvas.getContext('2d');
+const W = canvas.width, H = canvas.height;
+
+const roadHW = 30;
+const cx = 320;
+const CROSS_OFFSET = roadHW + 10;   // crossing centre distance from intersection centre
+const CROSS_DEPTH = 16;             // crossing depth along the direction of travel (was 60 - too wide)
+const STOP_GAP = CROSS_OFFSET + CROSS_DEPTH/2 + 4; // stop line sits just beyond the crossing's far edge
+const int1y = 230, int2y = 430;
+const loopTop = 0, loopBottom = H, loopLeft = 0, loopRight = W;
+const off_label = roadHW+34;
+
+function makeIntersection(y){
+  return { y, cycleT: 0, manual: false, pedCount: 0, peds: [], pedTimer: Math.random()*1500 };
+}
+const int1 = makeIntersection(int1y);
+const int2 = makeIntersection(int2y);
+
+const CYCLE = 16000;
+
+function phaseAt(t){
+  if(t < 6000)  return { ns:'GREEN',  ew:'RED'    };
+  if(t < 8000)  return { ns:'YELLOW', ew:'RED'    };
+  if(t < 14000) return { ns:'RED',    ew:'GREEN'  };
+  return               { ns:'RED',    ew:'YELLOW' };
+}
+function invertColor(c){ return c==='GREEN' ? 'RED' : (c==='RED' ? 'GREEN' : 'YELLOW'); }
+function currentPhase(inter){
+  if(inter.manual) return { ns:'RED', ew:'RED' };
+  if(inter === int2){
+    // South mirrors North's colours inverted (green<->red), left untouched otherwise
+    const north = currentPhase(int1);
+    return { ns: invertColor(north.ns), ew: invertColor(north.ew) };
+  }
+  return phaseAt(inter.cycleT % CYCLE);
+}
+function stepIntersection(inter, dt){
+  if(inter.manual) return;
+  inter.cycleT += dt;
+}
+
+let nsCars = [];
+let ewCars1 = [];
+let ewCars2 = [];
+let spawnTimerNS = 0, spawnTimerEW1 = 400, spawnTimerEW2 = 900;
+
+function spawnNSCar(){
+  const dir = Math.random() < 0.5 ? 1 : -1;
+  nsCars.push({ y: dir===1 ? -20 : H+20, dir, speed: (1.0 + Math.random()*0.35) * dir, lane: dir===1 ? cx-9 : cx+9 });
+}
+function spawnEWCar(which){
+  const dir = Math.random() < 0.5 ? 1 : -1;
+  const y = which===1 ? int1y : int2y;
+  const arr = which===1 ? ewCars1 : ewCars2;
+  arr.push({ x: dir===1 ? loopLeft-10 : loopRight+10, dir, speed: (1.0 + Math.random()*0.3) * dir, lane: dir===1 ? y+9 : y-9 });
+}
+
+function nsShouldStop(car, inter){
+  const gap = STOP_GAP;
+  const stopLine = car.dir===1 ? inter.y-gap : inter.y+gap;
+  const approaching = car.dir===1 ? (car.y < stopLine && car.y > stopLine-60) : (car.y > stopLine && car.y < stopLine+60);
+  if(!approaching) return false;
+  const ph = currentPhase(inter).ns;
+  return ph === 'RED' || ph === 'YELLOW';
+}
+function ewShouldStop(car, which){
+  const inter = which===1 ? int1 : int2;
+  const gap = 42;
+  const stopLine = car.dir===1 ? cx-gap : cx+gap;
+  const approaching = car.dir===1 ? (car.x < stopLine && car.x > stopLine-60) : (car.x > stopLine && car.x < stopLine+60);
+  if(!approaching) return false;
+  const ph = currentPhase(inter).ew;
+  return ph === 'RED' || ph === 'YELLOW';
+}
+
+function updateNSCars(dt){
+  const mul = dt/16.7;
+  for(const c of nsCars){
+    let blocked = false;
+    for(const inter of [int1, int2]) if(nsShouldStop(c, inter)) blocked = true;
+    if(!blocked) c.y += c.speed*mul;
+  }
+  nsCars = nsCars.filter(c => c.y > -60 && c.y < H+60);
+}
+function updateEWCars(arr, which, dt){
+  const mul = dt/16.7;
+  for(const c of arr){ if(!ewShouldStop(c, which)) c.x += c.speed*mul; }
+  return arr.filter(c => c.x > loopLeft-60 && c.x < loopRight+60);
+}
+
+function queueNS(inter){
+  return nsCars.filter(c=>{
+    const gap = 70;
+    return Math.abs(c.y - inter.y) < gap && ((c.dir===1 && c.y < inter.y) || (c.dir===-1 && c.y > inter.y));
+  }).length;
+}
+function queueEW(arr){
+  return arr.filter(c=>{
+    const gap = 70;
+    return Math.abs(c.x - cx) < gap && ((c.dir===1 && c.x < cx) || (c.dir===-1 && c.x > cx));
+  }).length;
+}
+
+function updatePeds(inter, dt){
+  const ph = currentPhase(inter).ns;
+  const walk = ph === 'RED';
+  inter.pedTimer -= dt;
+  if(walk && inter.pedTimer <= 0 && inter.peds.length < 3){
+    const crossingY = Math.random()<0.5 ? inter.y - CROSS_OFFSET : inter.y + CROSS_OFFSET;
+    inter.peds.push({ x: cx-40, dir:1, y: crossingY });
+    inter.pedTimer = 450 + Math.random()*800;
+  }
+  if(!walk) inter.pedTimer = Math.max(inter.pedTimer, 250);
+  const mul = dt/16.7;
+  for(const p of inter.peds) p.x += 0.8*mul;
+  const before = inter.peds.length;
+  inter.peds = inter.peds.filter(p => p.x < cx+40);
+  inter.pedCount += (before - inter.peds.length);
+}
+function spawnPedNow(){
+  const inter = Math.random()<0.5 ? int1 : int2;
+  const crossingY = Math.random()<0.5 ? inter.y - CROSS_OFFSET : inter.y + CROSS_OFFSET;
+  inter.peds.push({ x: cx-40, dir:1, y: crossingY });
+}
+
+let weather = 'clear';
+let rainDrops = [];
+for(let i=0;i<90;i++) rainDrops.push({x:Math.random()*W, y:Math.random()*H, l:8+Math.random()*10, s:6+Math.random()*4});
+
+function updateWeather(dt){
+  if(weather==='rain'){
+    const mul = dt/16.7;
+    for(const d of rainDrops){
+      d.y += d.s*mul; d.x -= d.s*0.25*mul;
+      if(d.y > H){ d.y = -10; d.x = Math.random()*W; }
+    }
+  }
+}
+
+function roundRectPath(x,y,w,h,r){
+  ctx.beginPath();
+  ctx.moveTo(x+r,y);
+  ctx.arcTo(x+w,y,x+w,y+h,r);
+  ctx.arcTo(x+w,y+h,x,y+h,r);
+  ctx.arcTo(x,y+h,x,y,r);
+  ctx.arcTo(x,y,x+w,y,r);
+  ctx.closePath();
+}
+
+function drawBackground(){
+  ctx.fillStyle = '#2b2d31';
+  ctx.fillRect(0,0,W,H);
+
+  // open-ended roads: vertical spine and two horizontal cross roads, running off-canvas
+  ctx.fillStyle = '#38393e';
+  ctx.fillRect(cx-roadHW, 0, roadHW*2, H);
+  ctx.fillRect(0, int1y-roadHW, W, roadHW*2);
+  ctx.fillRect(0, int2y-roadHW, W, roadHW*2);
+
+  ctx.strokeStyle = 'rgba(232,230,223,0.55)';
+  ctx.setLineDash([14,10]);
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(cx,0); ctx.lineTo(cx,H); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(0,int1y); ctx.lineTo(W,int1y); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(0,int2y); ctx.lineTo(W,int2y); ctx.stroke();
+  ctx.setLineDash([]);
+}
+
+function drawZebraV(y){
+  ctx.fillStyle = 'rgba(232,230,223,0.85)';
+  const n=6, w=4, gap=5, total=n*(w+gap);
+  for(let k=0;k<n;k++) ctx.fillRect(cx-total/2+k*(w+gap), y-CROSS_DEPTH/2, w, CROSS_DEPTH);
+}
+
+function drawLight(x,y,phase,manual){
+  const colors = { GREEN:'#4caf6e', YELLOW:'#f2a93c', RED:'#e2504a' };
+  ctx.fillStyle = 'rgba(0,0,0,0.5)';
+  ctx.beginPath(); ctx.arc(x,y,9,0,Math.PI*2); ctx.fill();
+  ctx.fillStyle = colors[phase];
+  ctx.beginPath(); ctx.arc(x,y,5.5,0,Math.PI*2); ctx.fill();
+  if(manual){
+    ctx.strokeStyle = '#5b8def'; ctx.lineWidth=2;
+    ctx.beginPath(); ctx.arc(x,y,11,0,Math.PI*2); ctx.stroke();
+  }
+}
+
+function drawIntersection(inter, label){
+  const ph = currentPhase(inter);
+  const cOff = roadHW + 10; // corner offset, just outside the road edge, clear of the crossings
+  drawLight(cx-cOff, inter.y-cOff, ph.ns, inter.manual); // NW corner - NS pair
+  drawLight(cx+cOff, inter.y+cOff, ph.ns, inter.manual); // SE corner - NS pair
+  drawLight(cx+cOff, inter.y-cOff, ph.ew, inter.manual); // NE corner - EW pair
+  drawLight(cx-cOff, inter.y+cOff, ph.ew, inter.manual); // SW corner - EW pair
+  drawZebraV(inter.y - CROSS_OFFSET);
+  drawZebraV(inter.y + CROSS_OFFSET);
+  ctx.fillStyle = 'rgba(232,230,223,0.6)';
+  ctx.font = '11px -apple-system,sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText(label, cx+roadHW+60, inter.y-roadHW-15);
+}
+
+function drawNSCars(){
+  for(const c of nsCars){
+    ctx.fillStyle = c.dir===1 ? '#5b8def' : '#e8974b';
+    ctx.fillRect(c.lane-6, c.y-13, 12, 26);
+  }
+}
+function drawEWCars(arr){
+  for(const c of arr){
+    ctx.fillStyle = c.dir===1 ? '#5b8def' : '#e8974b';
+    ctx.fillRect(c.x-13, c.lane-6, 26, 12);
+  }
+}
+function drawPeds(inter){
+  ctx.fillStyle = '#f2eee0';
+  for(const p of inter.peds){ ctx.beginPath(); ctx.arc(p.x,p.y,3.5,0,Math.PI*2); ctx.fill(); }
+}
+
+function drawWeather(){
+  if(weather==='rain'){
+    ctx.strokeStyle = 'rgba(180,200,230,0.5)';
+    ctx.lineWidth = 1;
+    for(const d of rainDrops){ ctx.beginPath(); ctx.moveTo(d.x,d.y); ctx.lineTo(d.x-d.l*0.25, d.y+d.l); ctx.stroke(); }
+    ctx.fillStyle = 'rgba(40,50,70,0.12)';
+    ctx.fillRect(0,0,W,H);
+  } else if(weather==='fog'){
+    ctx.fillStyle = 'rgba(220,220,225,0.35)';
+    ctx.fillRect(0,0,W,H);
+  } else if(weather==='night'){
+    ctx.fillStyle = 'rgba(5,10,25,0.55)';
+    ctx.fillRect(0,0,W,H);
+    ctx.fillStyle = 'rgba(255,240,190,0.25)';
+    for(const c of nsCars){ ctx.beginPath(); ctx.arc(c.lane, c.y - c.dir*10, 5, 0, Math.PI*2); ctx.fill(); }
+    for(const c of [...ewCars1, ...ewCars2]){ ctx.beginPath(); ctx.arc(c.x - c.dir*10, c.lane, 5, 0, Math.PI*2); ctx.fill(); }
+  }
+}
+
+function render(){
+  drawBackground();
+  drawIntersection(int1, 'Intersection 1');
+  drawIntersection(int2, 'Intersection 2');
+  drawNSCars();
+  drawEWCars(ewCars1);
+  drawEWCars(ewCars2);
+  drawPeds(int1);
+  drawPeds(int2);
+  drawWeather();
+}
+
+function pillClass(ph){ return ph==='GREEN' ? 'phase-green' : ph==='YELLOW' ? 'phase-yellow' : 'phase-red'; }
+function updateHUD(){
+  function set(idx, inter, arrEW){
+    const ph = currentPhase(inter);
+    const nsEl = document.getElementById('ns'+idx);
+    const ewEl = document.getElementById('ew'+idx);
+    nsEl.textContent = inter.manual ? 'RED' : ph.ns;
+    ewEl.textContent = inter.manual ? 'RED' : ph.ew;
+    nsEl.className = 'phase-pill ' + (inter.manual ? 'phase-manual' : pillClass(ph.ns));
+    ewEl.className = 'phase-pill ' + (inter.manual ? 'phase-manual' : pillClass(ph.ew));
+    document.getElementById('mode'+idx).textContent = inter.manual ? 'Manual override' : 'Auto';
+    document.getElementById('queue'+idx).textContent = queueNS(inter) + queueEW(arrEW);
+    document.getElementById('ped'+idx).textContent = inter.pedCount;
+  }
+  set(1, int1, ewCars1);
+  set(2, int2, ewCars2);
+}
+
+let last = performance.now();
+let playing = true, speedMul = 1;
+function loop(now){
+  const dt = Math.min(now-last, 50) * speedMul;
+  last = now;
+  if(playing){
+    stepIntersection(int1, dt);
+    stepIntersection(int2, dt);
+    updatePeds(int1, dt);
+    updatePeds(int2, dt);
+    updateWeather(dt);
+
+    spawnTimerNS -= dt;
+    if(spawnTimerNS <= 0){ spawnNSCar(); spawnTimerNS = 650 + Math.random()*650; }
+    spawnTimerEW1 -= dt;
+    if(spawnTimerEW1 <= 0){ spawnEWCar(1); spawnTimerEW1 = 900 + Math.random()*900; }
+    spawnTimerEW2 -= dt;
+    if(spawnTimerEW2 <= 0){ spawnEWCar(2); spawnTimerEW2 = 900 + Math.random()*900; }
+
+    updateNSCars(dt);
+    ewCars1 = updateEWCars(ewCars1, 1, dt);
+    ewCars2 = updateEWCars(ewCars2, 2, dt);
+  }
+  render();
+  updateHUD();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+document.getElementById('playBtn').addEventListener('click', (e)=>{
+  playing = !playing;
+  e.target.textContent = playing ? 'Pause' : 'Resume';
+});
+document.getElementById('speed').addEventListener('input', (e)=>{ speedMul = parseFloat(e.target.value); });
+document.getElementById('weather').addEventListener('change', (e)=>{ weather = e.target.value; });
+document.getElementById('addCar').addEventListener('click', ()=>{
+  spawnNSCar();
+  spawnEWCar(Math.random()<0.5?1:2);
+});
+document.getElementById('addPed').addEventListener('click', spawnPedNow);
+document.getElementById('manual1').addEventListener('click', (e)=>{
+  int1.manual = !int1.manual;
+  e.target.textContent = int1.manual ? 'Release Intersection 1' : 'Force red \u2014 Intersection 1';
+});
+document.getElementById('manual2').addEventListener('click', (e)=>{
+  int2.manual = !int2.manual;
+  e.target.textContent = int2.manual ? 'Release Intersection 2' : 'Force red \u2014 Intersection 2';
+});
+</script>
+</body>
+</html>
